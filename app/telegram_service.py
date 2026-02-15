@@ -115,11 +115,14 @@ class TelegramService:
                 )
             if len(tokens) >= 5 and tokens[1] == "set":
                 level = tokens[2]
-                value = float(tokens[3])
+                try:
+                    value = float(tokens[3])
+                except ValueError:
+                    return "value must be a number"
                 scope = tokens[4]
                 if scope not in {"global", "chat"}:
                     return "scope must be global or chat"
-                if scope == "global" and self._store.get_user_role(user_id) != "admin":
+                if scope == "global" and self._store.get_user_role(household_id, user_id) != "admin":
                     return "permission denied: only admin can change global thresholds"
                 if scope == "chat" and not session_id:
                     return "no active session for chat-scope threshold"
@@ -172,7 +175,7 @@ class TelegramService:
                     )
                     return f"user compression artifacts: {len(result.get('artifact_ids', []))}"
                 if scope == "household":
-                    if self._store.get_user_role(user_id) != "admin":
+                    if self._store.get_user_role(household_id, user_id) != "admin":
                         return "permission denied: only admin can run household compression"
                     result = self._agent.compress(
                         household_id=household_id,
@@ -191,7 +194,7 @@ class TelegramService:
                     result = self._agent.compress(household_id=household_id, cycle=cycle, user_id=user_id)
                     return f"{cycle} user compression artifacts: {len(result.get('artifact_ids', []))}"
                 if scope == "household":
-                    if self._store.get_user_role(user_id) != "admin":
+                    if self._store.get_user_role(household_id, user_id) != "admin":
                         return "permission denied: only admin can run household compression"
                     result = self._agent.compress(household_id=household_id, cycle=cycle, user_id=None)
                     return f"{cycle} household compression artifacts: {len(result.get('artifact_ids', []))}"

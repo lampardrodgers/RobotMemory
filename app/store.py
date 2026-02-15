@@ -52,11 +52,12 @@ class SQLiteStore:
             self._conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS users (
-                    user_id TEXT PRIMARY KEY,
                     household_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
                     role TEXT NOT NULL DEFAULT 'member',
                     created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (household_id, user_id)
                 );
 
                 CREATE TABLE IF NOT EXISTS sessions (
@@ -211,20 +212,57 @@ class SQLiteStore:
                     last_run_at TEXT,
                     next_run_at TEXT
                 );
+
+                CREATE INDEX IF NOT EXISTS idx_users_by_user_id
+                    ON users(user_id);
                 """
             )
+            self._migrate_users_table_if_needed()
+
+    def _migrate_users_table_if_needed(self) -> None:
+        rows = self._conn.execute("PRAGMA table_info(users)").fetchall()
+        pk_columns = sorted(
+            ((int(row["pk"]), str(row["name"])) for row in rows if int(row["pk"]) > 0),
+            key=lambda item: item[0],
+        )
+        if [name for _, name in pk_columns] == ["household_id", "user_id"]:
+            return
+
+        self._conn.executescript(
+            """
+            ALTER TABLE users RENAME TO users_legacy;
+
+            CREATE TABLE users (
+                household_id TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                role TEXT NOT NULL DEFAULT 'member',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (household_id, user_id)
+            );
+
+            INSERT INTO users(household_id, user_id, role, created_at, updated_at)
+            SELECT household_id, user_id, role, created_at, updated_at
+            FROM users_legacy;
+
+            DROP TABLE users_legacy;
+
+            CREATE INDEX IF NOT EXISTS idx_users_by_user_id
+                ON users(user_id);
+            """
+        )
 
     def ensure_user(self, household_id: str, user_id: str, role: str = "member") -> None:
         with self._lock, self._conn:
             now = utc_now()
             row = self._conn.execute(
-                "SELECT user_id FROM users WHERE user_id = ?",
-                (user_id,),
+                "SELECT role FROM users WHERE household_id = ? AND user_id = ?",
+                (household_id, user_id),
             ).fetchone()
             if row:
                 self._conn.execute(
-                    "UPDATE users SET household_id = ?, updated_at = ? WHERE user_id = ?",
-                    (household_id, now, user_id),
+                    "UPDATE users SET updated_at = ? WHERE household_id = ? AND user_id = ?",
+                    (now, household_id, user_id),
                 )
                 return
             self._conn.execute(
@@ -248,10 +286,10 @@ class SQLiteStore:
         ).fetchall()
         return [str(row["household_id"]) for row in rows]
 
-    def get_user_role(self, user_id: str) -> str:
+    def get_user_role(self, household_id: str, user_id: str) -> str:
         row = self._conn.execute(
-            "SELECT role FROM users WHERE user_id = ?",
-            (user_id,),
+            "SELECT role FROM users WHERE household_id = ? AND user_id = ?",
+            (household_id, user_id),
         ).fetchone()
         return row["role"] if row else "member"
 
@@ -278,11 +316,11 @@ class SQLiteStore:
                 (user_id, model, utc_now()),
             )
 
-    def set_user_role(self, user_id: str, role: str) -> None:
+    def set_user_role(self, household_id: str, user_id: str, role: str) -> None:
         with self._lock, self._conn:
             self._conn.execute(
-                "UPDATE users SET role = ?, updated_at = ? WHERE user_id = ?",
-                (role, utc_now(), user_id),
+                "UPDATE users SET role = ?, updated_at = ? WHERE household_id = ? AND user_id = ?",
+                (role, utc_now(), household_id, user_id),
             )
 
     def create_session(self, household_id: str, user_id: str, title: str = "") -> SessionState:
@@ -320,7 +358,7 @@ class SQLiteStore:
     ) -> SessionState:
         if session_id:
             session = self.get_session(session_id)
-            if session:
+            if session and session.household_id == household_id and session.user_id == user_id:
                 return session
         return self.create_session(household_id=household_id, user_id=user_id)
 
@@ -618,8 +656,8 @@ class SQLiteStore:
                 (audit_id, memory_id, household_id, subject_id, requested_by, reason, utc_now()),
             )
             row = self._conn.execute(
-                "SELECT id FROM memory_nodes WHERE id = ? AND household_id = ?",
-                (memory_id, household_id),
+                "SELECT id FROM memory_nodes WHERE id = ? AND household_id = ? AND subject_id = ?",
+                (memory_id, household_id, subject_id),
             ).fetchone()
             if not row:
                 self._conn.execute(
@@ -631,7 +669,10 @@ class SQLiteStore:
                     (utc_now(), audit_id),
                 )
                 return False
-            self._conn.execute("DELETE FROM memory_nodes WHERE id = ?", (memory_id,))
+            self._conn.execute(
+                "DELETE FROM memory_nodes WHERE id = ? AND household_id = ? AND subject_id = ?",
+                (memory_id, household_id, subject_id),
+            )
             self._conn.execute(
                 """
                 UPDATE deletion_audit

@@ -111,6 +111,30 @@ class TelegramCommandsTest(unittest.TestCase):
             )
             self.assertIn("threshold updated", updated["text"])
 
+    def test_threshold_set_rejects_non_numeric_value(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = build_settings(Path(tmp) / "test.db")
+            store = SQLiteStore(settings)
+            memory = MemoryEngine(store)
+            persona = PersonaService(store)
+            compression = CompressionService(store, memory)
+            llm = LLMAdapter(settings)
+            agent = AgentService(settings, store, memory, persona, compression, llm)
+            codex_auth = CodexAuthService(settings)
+            oauth = OAuthService(settings, store)
+            telegram = TelegramService(settings, store, agent, persona, codex_auth, oauth)
+
+            updated = telegram.handle_update(
+                {
+                    "message": {
+                        "chat": {"id": 101},
+                        "from": {"id": 1},
+                        "text": "/threshold set soft abc global",
+                    }
+                }
+            )
+            self.assertIn("value must be a number", updated["text"])
+
     def test_memory_list_and_forget(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             settings = build_settings(Path(tmp) / "test.db")

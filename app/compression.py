@@ -89,7 +89,11 @@ class CompressionService:
             nodes = self._store.list_memory_nodes(household_id=household_id, subject_id=user_id, limit=2000)
             grouped[user_id].extend(nodes)
             return grouped
+        seen_users: set[str] = set()
         for session in self._store.list_sessions(household_id=household_id, limit=500):
+            if session.user_id in seen_users:
+                continue
+            seen_users.add(session.user_id)
             nodes = self._store.list_memory_nodes(
                 household_id=household_id,
                 subject_id=session.user_id,
@@ -155,4 +159,3 @@ class CompressionService:
             chunks.append(sentence)
             used += tokens
         return " | ".join(chunks)
-
